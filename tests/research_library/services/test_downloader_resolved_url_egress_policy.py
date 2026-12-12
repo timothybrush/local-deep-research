@@ -579,7 +579,13 @@ class TestSiblingDownloadersPropagatePolicyDenied:
             local_hostnames=("api.openalex.org",),
         )
         work_url = "https://openalex.org/W1234567"
-        api_url = "https://api.openalex.org/works/W1234567?select=id%2Copen_access%2Cbest_oa_location"
+        # The lookup also selects ``locations``, the other open copies tried
+        # when the preferred one fails. None are listed here, so the lookup
+        # stays the only request: the refused preferred URL raises unsent.
+        api_url = (
+            "https://api.openalex.org/works/W1234567"
+            "?select=id%2Copen_access%2Cbest_oa_location%2Clocations"
+        )
         blocked_pdf = "https://public-external.example/oa.pdf"
         routes[api_url] = (
             200,
@@ -597,6 +603,7 @@ class TestSiblingDownloadersPropagatePolicyDenied:
             dl.session.trust_env = False
             with pytest.raises(PolicyDeniedError):
                 dl.download_with_result(work_url, ContentType.PDF)
+        # Exactly the lookup with the current field list; no PDF request.
         assert sent == [("GET", api_url)]
 
     def test_semantic_scholar_downloader_propagates_on_out_of_scope_pdf_url(
@@ -1210,7 +1217,7 @@ class TestDownloadServiceResolvedURLEgressPolicy:
             assert status.failure_type == "policy_denied"
         assert list(h.library_root.rglob("*.pdf")) == []
 
-    def test_api_text_extraction_refuses_direct_pdf_redirect_out_of_scope(
+    def test_text_download_refuses_direct_pdf_redirect_out_of_scope(
         self, service_harness, loguru_caplog
     ):
         h = service_harness
@@ -1231,13 +1238,22 @@ class TestDownloadServiceResolvedURLEgressPolicy:
             False,
             "egress_policy_denied:scope_mismatch_private_only",
         )
-        # Only the initial in-scope GET was sent; _try_api_text_extraction
-        # hard-stopped without falling through to _fallback_pdf_extraction.
+        # The transfer stops after the initial in-scope request.
         assert h.sent == [("GET", direct_url)]
-        assert "Skipping API text extraction" in loguru_caplog.text
+        assert "refused by egress policy" in loguru_caplog.text
 
         with h.SessionLocal() as verify_sess:
             assert verify_sess.query(DocumentBlob).count() == 0
+            # The refusal is recorded on a failed text-only Document, as
+            # for any other PDF the Text Only download path refuses.
+            doc = verify_sess.query(Document).one()
+            assert doc.status == DocumentStatus.FAILED
+            assert doc.extraction_method == "failed"
+            assert (
+                doc.error_message
+                == "egress_policy_denied:scope_mismatch_private_only"
+            )
+            assert doc.text_content is None
             status = verify_sess.query(ResourceDownloadStatus).one()
             assert status.failure_type == "policy_denied"
 
