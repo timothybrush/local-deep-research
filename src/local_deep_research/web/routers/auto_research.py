@@ -82,6 +82,7 @@ from ...auto_research.topic_research import topic_reports, topic_summary
 from ...auto_research.progress import (
     research_progress,
     research_warnings,
+    verified_claim_progress,
     wave_warnings,
 )
 from ...auto_research.ratings import ratings_summary
@@ -90,7 +91,7 @@ from ...auto_research.report_versions import (
     report_overview,
     saved_report_versions,
 )
-from ...auto_research.document import render_markdown
+from ...auto_research.document import question_passages, render_markdown
 from ...auto_research.privacy import strict_scope_refusal
 from ...auto_research.notes_bridge import (
     MAX_MAX_NOTES as _NOTES_BRIDGE_MAX_MAX_NOTES,
@@ -383,6 +384,8 @@ def _ledger_payload(config: Dict[str, Any]) -> list:
         payload = dict(entry)
         payload["wave"] = wave
         payload["warnings"] = wave_warnings(entry, wave)
+        if progress := verified_claim_progress(entry):
+            payload["verified_claim_progress"] = progress
         # Internal segment clock (see AutoResearchService._begin_wave) —
         # bookkeeping for the elapsed sum, never part of the API shape.
         payload.pop("segment_started_at", None)
@@ -2805,10 +2808,14 @@ def list_auto_research_questions(
                 .filter_by(auto_research_id=auto_research_id)
                 .all()
             )
-            return {
-                "success": True,
-                "questions": _question_payloads(run, rows),
-            }
+            questions = _question_payloads(run, rows)
+            if questions:
+                passages = question_passages(db_session, auto_research_id)
+                for question in questions:
+                    question["draft_passages"] = passages.get(
+                        question["id"], []
+                    )
+            return {"success": True, "questions": questions}
     except Exception as exc:
         log_exception_type("Error listing auto-research questions", exc)
         return _internal_error()
