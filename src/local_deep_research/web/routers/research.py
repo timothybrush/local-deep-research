@@ -93,6 +93,7 @@ from ..services.pdf_service import (
 from ...database.models import (
     QueuedResearch,
     ResearchHistory,
+    ResearchResource,
     UserActiveResearch,
 )
 from ..models.database import (
@@ -1790,9 +1791,16 @@ def _start_research_sync(
             snapshot_data["submission_overrides"] = research_settings[
                 "submission_overrides"
             ]
-            log_settings(
-                snapshot_data, "Settings snapshot being passed to thread"
-            )
+            # The run's own log has to contain the settings: its thread only
+            # writes what differs from this entry.
+            with logger.contextualize(
+                research_id=research_id, username=username
+            ):
+                log_settings(
+                    snapshot_data,
+                    "Settings snapshot being passed to thread",
+                    run_id=research_id,
+                )
             if "search.tool" in snapshot_data:
                 logger.debug(
                     f"search.tool in snapshot: {snapshot_data['search.tool']}"
@@ -3179,6 +3187,14 @@ def get_research_report(
                 [research.id], db_session, limit=None
             ).get(research.id, [])
 
+            # ``sources`` keeps only web links. This also counts documents of
+            # a collection, whose address is a page of this server.
+            source_count = (
+                db_session.query(ResearchResource.id)
+                .filter_by(research_id=research.id)
+                .count()
+            )
+
             # Return the report data with backwards-compatible fields
             # Examples expect 'summary', 'sources', 'findings' at top level
             safe_metadata = strip_settings_snapshot(metadata)
@@ -3187,6 +3203,7 @@ def get_research_report(
                 # Backwards-compatible fields for examples
                 "summary": content,  # The markdown report is the summary
                 "sources": sources,
+                "source_count": source_count,
                 # Per-citation evidence keyed by the displayed marker
                 # ("7", "7a", etc.). Condensed cards may carry several
                 # passages in ``texts``. Each card includes label, index,

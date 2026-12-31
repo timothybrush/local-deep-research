@@ -943,6 +943,14 @@ _SOURCE_NR_SUFFIX_PATTERN = re.compile(r"\(source nr: \d+(?:, \d+)*\)$")
 # and can't be told apart from a title that ends that way, so it is kept.
 
 
+# The wording for pending scores in reports saved before it was shortened.
+_FORMER_PENDING_TAG = (
+    "[journal quality data is downloading in the background; by the time "
+    "you open /metrics/journals it may already be complete — re-run this "
+    "search in a minute to get real quality scores]"
+)
+
+
 @functools.cache
 def _quality_tags() -> tuple[str, ...]:
     """Every fixed tag ``_format_quality_tag`` can render, longest first.
@@ -967,6 +975,7 @@ def _quality_tags() -> tuple[str, ...]:
         )
     }
     tags.discard("")
+    tags.add(_FORMER_PENDING_TAG)
     return tuple(sorted(tags, key=len, reverse=True))
 
 
@@ -3538,6 +3547,7 @@ class RISExporter:
 
         # Parse sources and generate RIS entries
         ris_entries = {}
+        linked_entries: set[str] = set()
         block = _appended_block(content, appended_sources)
 
         # Split sources into individual entries
@@ -3644,6 +3654,11 @@ class RISExporter:
                     if isinstance(additional, list):
                         additional.append(line)
 
+            # What ``_collect_bibliography_entries`` counts as a source entry.
+            names_link = bool(url) or SOURCE_LINK_UNAVAILABLE in metadata.get(
+                "additional", []
+            )
+
             # A line split may already have removed the credential's @.
             # Check the selected values against the unsplit source before
             # the ordinary whole-field sanitizer handles parseable URLs.
@@ -3677,9 +3692,15 @@ class RISExporter:
             # source may be written ``[1]`` in one block and ``[1, 3]`` in
             # another, so keying on the raw group would let ``ref1`` be emitted
             # twice. Later definitions replace earlier ones, as they do in
-            # the inline citation map. ``metadata`` is shared across the
+            # the inline citation map, but a line that only repeats the
+            # number, such as "[1] is the main source here.", never replaces
+            # an entry with a link. ``metadata`` is shared across the
             # indices of one line; ``_create_ris_entry`` only reads it.
             for citation_num in _iter_citation_group(citation_group):
+                if names_link:
+                    linked_entries.add(citation_num)
+                elif citation_num in linked_entries:
+                    continue
                 ris_entries[citation_num] = self._create_ris_entry(
                     citation_num,
                     full_text,
