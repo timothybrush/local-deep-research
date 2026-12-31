@@ -109,6 +109,26 @@ _TAG_LIKE = re.compile(
     r"</?(?:" + _HTML_TAGS + r")(?=[\s/>])[^>]*>|<![^>]*>|<\?[^>]*>"
 )
 
+# A ">" can stand inside a comment and inside a quoted attribute. This finds
+# comments up to their own end and known tags with well-formed attributes.
+# The last branch steps over any other tag as it is, so that a "<!--" inside
+# one does not start a comment. No branch reads the same text repeatedly: a
+# comment ends before the next "<!--" and a quoted value before the next "<".
+_COMMENT_OR_TAG = re.compile(
+    r"(?P<comment><!--(?:-?>|(?:[^<]|<(?!!--))*?--!?>))"
+    r"|(?P<tag></?(?:" + _HTML_TAGS + r"))"
+    r"(?:\s++[^\s\"'<>/=&]++"
+    r"(?:\s*+=\s*+(?:\"[^\"<]*+\"|'[^'<]*+'|[^\s\"'<>]++))?)++\s*+/?>"
+    r"|</?[a-zA-Z][^>]*+>"
+)
+
+
+def _simplify_markup(match: re.Match[str]) -> str:
+    """Drop what a comment or tag contains, so its only ``>`` is its end."""
+    if match["comment"]:
+        return "<!>"
+    return match["tag"] + ">" if match["tag"] else match[0]
+
 
 # Split-tag re-forming needs 2 passes; 3 leaves one spare.
 _MAX_STRIP_PASSES = 3
@@ -130,6 +150,10 @@ def strip_html(text: Optional[str]) -> str:
     limit: a lowercase variable that is itself a tag name, followed by
     whitespace and a later ``>`` (``l <b (Lemma 2) ... r > 0``), reads as a tag.
 
+    A ``>`` inside a comment or a quoted attribute does not end it. A comment
+    that never ends and an attribute without its closing quote are cut at the
+    first ``>``, so that no visible text after them is lost.
+
     Not for sources whose entity-encoded ``<tag>`` text is literal code
     (StackExchange renders those through ``_PostTextParser`` instead).
 
@@ -137,7 +161,12 @@ def strip_html(text: Optional[str]) -> str:
     """
     if not text:
         return ""
-    decoded = html.unescape(text)
+    # Before decoding, because decoded quotes and brackets inside an attribute
+    # look like the ones that end it.
+    cut = text.rfind(">") + 1
+    decoded = html.unescape(
+        _COMMENT_OR_TAG.sub(_simplify_markup, text[:cut]) + text[cut:]
+    )
     # Removing a tag can join fragments into a new one
     # (``<scr<script>ipt>`` -> ``<script>``), so strip again. Each pass is
     # linear, so a fixed pass count keeps the whole strip linear.
@@ -541,7 +570,11 @@ def _funding_summary(
         f"{named} {'names' if named == 1 else 'name'} a funder."
     )
     recurring = sorted(
-        (funder for funder, count in counts.items() if count > 1),
+        (
+            funder
+            for funder, count in counts.items()
+            if count > 1 and not funder.is_unassigned
+        ),
         key=lambda funder: (
             -counts[funder],
             funder.name.casefold(),
@@ -561,6 +594,22 @@ def _funding_summary(
         summary += " Recurring funders include " + ", ".join(labels)
         if len(recurring) > 3:
             summary += f", and {len(recurring) - 3} more"
+        summary += "."
+    # A name of several funders, given without an ID: the papers are in none
+    # of the counts above, so say so instead of leaving them out silently.
+    unassigned = sorted(
+        (funder for funder in counts if funder.is_unassigned),
+        key=lambda funder: (-counts[funder], funder.name.casefold()),
+    )
+    if unassigned:
+        summary += " Not assigned: " + ", ".join(
+            f"{funder.name} ({counts[funder]} "
+            f"{'paper' if counts[funder] == 1 else 'papers'} "
+            "without a funder ID)"
+            for funder in unassigned[:3]
+        )
+        if len(unassigned) > 3:
+            summary += f", and {len(unassigned) - 3} more"
         summary += "."
     return summary + "\n"
 

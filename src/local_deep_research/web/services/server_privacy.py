@@ -221,7 +221,7 @@ def server_privacy(
             _permission(
                 "notifications.include_details",
                 "Research details in notifications",
-                "If delivery is enabled, built-in messages may include questions, report excerpts, links and errors.",
+                "If delivery is enabled, built-in messages may include questions, subscription names, report excerpts, links and errors.",
             ),
             _permission(
                 "notifications.default_icons",
@@ -267,7 +267,7 @@ def server_privacy(
             _permission(
                 "research_library.allow_filesystem_pdf_storage",
                 "Unencrypted PDF storage",
-                "Library downloads can be saved outside the encrypted database. Changing this permission leaves existing files in place.",
+                "Library downloads can be saved outside the user database. Changing this permission leaves existing files in place.",
             ),
             _permission(
                 "research_library.allow_shared_library",
